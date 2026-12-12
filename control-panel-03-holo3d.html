@@ -707,7 +707,7 @@ const TILT = {
   max: 10,          // degrees of hologram tilt, either axis
   mouse: 9,         // degrees at the window edge for the mouse fallback
   k: 70, c: 11,     // spring stiffness / damping: slightly under-damped so it settles with a small, mechanical overshoot
-  flipX: 1, flipY: 1 // set to -1 if an axis feels backwards
+  flipX: -1, flipY: 1 // set to -1 if an axis feels backwards (X reversed after iPad test)
 };
 const tilt = { on: false, src: null, base: null, raw: null, tx: 0, ty: 0, x: 0, y: 0, vx: 0, vy: 0, last: '' };
 const clampD = v => Math.max(-TILT.max, Math.min(TILT.max, v));
