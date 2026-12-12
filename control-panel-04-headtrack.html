@@ -186,7 +186,7 @@
   .holo.on{opacity:1}
   .holo .h{position:absolute;opacity:0}
   /* parallax: each plane slides in X/Y by its height above the panel (--z) times the view offset (--px/--py, set on .holo3d). No rotation. */
-  .holo .h,.holo .sweep{translate:calc(var(--z,40px) * var(--px,0)) calc(var(--z,40px) * var(--py,0))}
+  .holo .h{translate:calc(var(--z,40px) * var(--px,0)) calc(var(--z,40px) * var(--py,0))}
   .holo3d{position:absolute;inset:0}
   /* near-field plane: closest to the operator, so dimmer and heavier, like something just out of focus */
   .hview{font:11px/1.5 var(--mono);color:var(--cyan);white-space:pre;opacity:.75;text-shadow:0 0 6px rgba(95,225,255,.7)}
@@ -215,7 +215,7 @@
   @keyframes spin{to{transform:rotate(360deg)}}
   .static *,.static *::before,.static *::after{animation:none!important;transition:none!important}
   .static .holo.on .h{opacity:1}
-  .holo:not(.on) .ring,.holo:not(.on) .abar,.holo:not(.on) .sweep{animation-play-state:paused}
+  .holo:not(.on) .ring,.holo:not(.on) .abar{animation-play-state:paused}
   .needle{position:absolute;inset:0;transition:transform .08s linear}
   .hl{font:12px/1.4 var(--mono);color:var(--cyan);text-shadow:0 0 6px rgba(95,225,255,.7);white-space:pre;padding:8px 12px;
     background:linear-gradient(90deg,rgba(40,150,200,.18),rgba(40,150,200,.03));border-left:1px solid var(--cyan)}
@@ -234,9 +234,6 @@
   .abars{display:flex;gap:3px;align-items:center;height:30px}
   .abar{width:3px;height:30px;background:var(--cyan);opacity:.85;transform-origin:center;animation:ab .8s ease-in-out infinite alternate;will-change:transform}
   @keyframes ab{from{transform:scaleY(.12)}to{transform:scaleY(1)}}
-  .sweep{position:absolute;left:0;right:0;top:0;height:140px;will-change:transform;animation:sweep 8s linear infinite;
-    background:linear-gradient(180deg,transparent,rgba(95,225,255,.035) 85%,rgba(95,225,255,.22) 99.3%,transparent)}
-  @keyframes sweep{from{transform:translateY(-140px)}to{transform:translateY(860px)}}
 </style>
 </head>
 <body>
@@ -562,8 +559,7 @@ function buildHolo() {
   holo.innerHTML = ''; H = {};
   const om = R(document.querySelectorAll('.main > .module')[1]), sm = R($('.seq')), coreR = R($('#core'));
 
-  /* --- scan sweep + frame brackets --- */
-  holo.insertAdjacentHTML('beforeend', '<div class="sweep" style="--z:20px"></div>');
+  /* --- frame brackets --- */
   let fr = ''; const B = 34, W = 1440, Ht = 860, i = 6;
   [[i,i,1,1],[W-i,i,-1,1],[i,Ht-i,1,-1],[W-i,Ht-i,-1,-1]].forEach(([x,y,sx,sy]) => fr += gs(`M${x} ${y+sy*B} L${x} ${y} L${x+sx*B} ${y}`, 1.5));
   addH(`<svg width="1440" height="860">${fr}</svg>`, 0, 0, 1440, 860, 0, '', 20);
