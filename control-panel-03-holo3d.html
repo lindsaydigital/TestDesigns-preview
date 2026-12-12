@@ -19,7 +19,8 @@
   html,body{height:100%;background:#04060a;overflow:hidden;color:var(--ink);font-family:var(--label)}
   body{display:grid;place-items:center;
     background:radial-gradient(ellipse at 50% 40%, #111a2b 0%, #05070c 70%)}
-  #stage{width:1440px;height:860px;transform-origin:center center;flex:none}
+  body{position:fixed;inset:0}  /* clip to the screen: an overhanging stage would otherwise widen the layout viewport on mobile */
+  #stage{position:absolute;left:calc(50% - 720px);top:calc(50% - 430px);width:1440px;height:860px;transform-origin:center center;flex:none}  /* centre pinned to the viewport so scale() shrinks it in place on narrow screens */
 
   /* ---------- chassis ---------- */
   .panel{position:relative;width:100%;height:100%;padding:26px 28px;border-radius:22px;
@@ -174,6 +175,7 @@
   .off .val,.off .dot.lit,.off .pad.on,.off .glow-arc{opacity:.08;transition:opacity .4s}
   .off .vfd{color:#0d2a27;text-shadow:none}
   .hint{position:fixed;bottom:14px;left:0;right:0;text-align:center;font:600 11px/1 var(--label);letter-spacing:.25em;color:#3c465c}
+  @media (max-width:900px),(max-height:560px){.hint{display:none}}  /* phones: the desktop hint would sit over the shrunken panel */
 
   /* ================= HOLOGRAPHIC LAYER ================= */
   :root{--cyan:#5fe1ff}
@@ -780,7 +782,7 @@ frame = now => {
 
 const STATIC = /static/.test(location.search); if (STATIC) document.body.classList.add('static');
 (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => { buildHolo(); setTimeout(() => setHolo(true), STATIC ? 0 : 1300); });
-addEventListener('resize', () => { if (H.scope) { sizeCanvases(); } });
+addEventListener('resize', () => { if (H && H.scope) { sizeCanvases(); } });
 
 Object.keys(knobs).forEach(drawKnob);
 boot(); drawVFD(); requestAnimationFrame(frame);
