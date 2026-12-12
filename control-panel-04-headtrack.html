@@ -812,6 +812,11 @@ const TILT = {
   mouse: 9,         // degrees at the window edge for the mouse fallback
   smooth: .35,      // low-pass on raw detections (0–1, higher = snappier, more jitter)
   k: 70, c: 11,     // spring stiffness / damping: slightly under-damped, settles with a small mechanical overshoot
+  // vertical is calmer than horizontal: the detector's box bobs vertically (blinks, talking), and less vertical parallax is wanted
+  yGain: .5,        // vertical strength relative to horizontal
+  ySmooth: .1,      // heavier lerp on vertical detections (vs smooth)
+  yDead: .12,       // dead zone, in eye-spacings, before vertical movement registers
+  ky: 40, cy: 13,   // vertical spring: critically damped, so no bounce
   flipX: 1, flipY: 1 // set to -1 if an axis feels backwards
 };
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3';
@@ -875,14 +880,15 @@ function trackHead(now) {
   const W = v.videoWidth, H = v.videoHeight, [a, b] = d.keypoints;
   const ex = (a.x + b.x) / 2 * W, ey = (a.y + b.y) / 2 * H, eyeGap = Math.hypot((a.x - b.x) * W, (a.y - b.y) * H);
   const raw = { x: ex, y: ey, g: eyeGap };
-  head.f = head.f ? { x: head.f.x + (raw.x - head.f.x) * TILT.smooth, y: head.f.y + (raw.y - head.f.y) * TILT.smooth, g: head.f.g + (raw.g - head.f.g) * TILT.smooth } : raw;
+  head.f = head.f ? { x: head.f.x + (raw.x - head.f.x) * TILT.smooth, y: head.f.y + (raw.y - head.f.y) * TILT.ySmooth, g: head.f.g + (raw.g - head.f.g) * TILT.smooth } : raw;
   head.run = (head.run || 0) + 1;
   if (!head.base) { if (head.run < 10) return; head.base = { ...head.f }; }   // straight-on = first ~1/3 s of steady detections, so one false hit can't set it
   // head travel in eye-spacings; the camera isn't mirrored, so moving to your right moves you left in the image
   const right = (head.base.x - head.f.x) / head.f.g, down = (head.f.y - head.base.y) / head.f.g;
   // viewer moves right -> near planes slide left; viewer moves down -> near planes slide up
   tilt.ty = clampD(-right * TILT.degPerEye * TILT.gain) * TILT.flipX;
-  tilt.tx = clampD(down * TILT.degPerEye * TILT.gain) * TILT.flipY;
+  const dz = Math.sign(down) * Math.max(0, Math.abs(down) - TILT.yDead);
+  tilt.tx = clampD(dz * TILT.degPerEye * TILT.gain * TILT.yGain) * TILT.flipY;
   // reticle on the mirrored preview
   pipDot.style.transform = `translate(${((1 - ex / W) * pip.clientWidth).toFixed(1)}px, ${(ey / H * pip.clientHeight).toFixed(1)}px)`;
 }
@@ -908,7 +914,7 @@ frame = now => {
   const dt = Math.min(.05, (now - (frame.l3 || now)) / 1000); frame.l3 = now;
   trackHead(now);
   if (holoOn && !STATIC) {
-    tilt.vx += ((tilt.tx - tilt.x) * TILT.k - tilt.vx * TILT.c) * dt; tilt.x += tilt.vx * dt;
+    tilt.vx += ((tilt.tx - tilt.x) * TILT.ky - tilt.vx * TILT.cy) * dt; tilt.x += tilt.vx * dt;
     tilt.vy += ((tilt.ty - tilt.y) * TILT.k - tilt.vy * TILT.c) * dt; tilt.y += tilt.vy * dt;
     // view angle -> per-plane offset: a plane z above the panel shifts z·tan(angle); same sign convention as before
     const px = (Math.tan(tilt.y * Math.PI / 180) * TILT.depth).toFixed(4), py = (-Math.tan(tilt.x * Math.PI / 180) * TILT.depth).toFixed(4);
