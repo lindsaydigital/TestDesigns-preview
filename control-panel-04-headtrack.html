@@ -338,7 +338,7 @@
 </div>
 <div class="holo" id="holo"><div class="holo3d" id="holo3d"></div></div>
 </div>
-<div class="hint">DRAG KNOBS UP / DOWN · SCROLL TO FINE-TUNE · CLICK PADS & KEYS · H = HOLO PROJECTION · T = HEAD TRACKING / RECENTRE</div>
+<div class="hint">DRAG KNOBS UP / DOWN · SCROLL TO FINE-TUNE · CLICK PADS & KEYS · SPACE = RUN / HOLD · H = HOLO PROJECTION · T = HEAD TRACKING / RECENTRE</div>
 <div id="motionNote"></div>
 <div id="camPip" title="Head tracking: click to recentre"><video id="camVid" playsinline muted></video><i id="camDot"></i><span>HEAD TRACK · <b id="camTag">SEARCHING</b></span></div>
 
@@ -351,6 +351,32 @@ const panel = $('#panel');
 const target = { out:.72, freq:.6, gain:.45, trim:.55, bias:.5 };
 const S = { out:0, freq:0, gain:0, trim:0, bias:0, prog:3, mode:'PRIME', running:true, power:true, retracted:false, t:0 };
 const MODES = ['PRIME','CYCLE','HOLD','PURGE'];
+
+/* ---------- audio ----------
+   The program audio streams from a plain <audio> element (plays while it downloads).
+   Web Audio taps it: OUTPUT knob -> gain stage -> speakers, and a stereo splitter -> two
+   analysers that feed the L/R level meters (post-fader, so the meters follow OUTPUT).
+   FREQ / GAIN / TRIM / BIAS are not wired to the audio. */
+const AUDIO = { src: 'audio/track-01.mp3', skip: 10, scanRate: 8, floorDb: -36, releaseDb: 20 };
+const snd = new Audio(AUDIO.src); snd.preload = 'auto'; snd.loop = true;
+const A = { ctx: null, gain: null, an: [], buf: null };
+function audioGraph() {
+  if (A.ctx) { if (A.ctx.state !== 'running') A.ctx.resume(); return; }
+  if (location.protocol === 'file:') return;   // Chrome silences file:// media routed through Web Audio: plays direct, meters idle
+  const ctx = A.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const src = ctx.createMediaElementSource(snd), split = ctx.createChannelSplitter(2);
+  const st = new GainNode(ctx, { channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });   // up-mix: a mono file still lights both meters
+  A.gain = ctx.createGain();
+  src.connect(A.gain); A.gain.connect(ctx.destination); A.gain.connect(st); st.connect(split);
+  A.an = [0, 1].map(i => { const a = ctx.createAnalyser(); a.fftSize = 1024; split.connect(a, i); return a; });
+  A.buf = new Float32Array(1024);
+  setVolume();
+}
+const setVolume = () => {                       // knob is roughly perceptual: square law, 0 = silent
+  const g = S.power ? S.out * S.out : 0;
+  if (A.gain) A.gain.gain.setTargetAtTime(g, A.ctx.currentTime, .03); else snd.volume = Math.min(1, g);
+};
+const peakOf = an => { an.getFloatTimeDomainData(A.buf); let m = 0; for (const v of A.buf) { const a = v < 0 ? -v : v; if (a > m) m = a; } return m; };
 
 /* ---------- geometry ---------- */
 const polar = (c, r, deg) => { const a = (deg - 90) * Math.PI / 180; return [c + r*Math.cos(a), c + r*Math.sin(a)]; };
@@ -408,6 +434,7 @@ function drawKnob(key) {
   if (k.val) k.val.setAttribute('d', arcPath(k.c, k.r, -135, deg));
   else { const lit = Math.round(v * (k.dots.length - 1)); k.dots.forEach((d,i) => d.classList.toggle('lit', i <= lit)); }
   k.ro.textContent = fmt[key](v);
+  if (key === 'out') setVolume();
 }
 function setVal(key, v) { S[key] = clamp(v); target[key] = S[key]; drawKnob(key); drawVFD(); }
 
@@ -430,15 +457,37 @@ $('#back').onclick = e => { flash(e.currentTarget); stepProg(-1); };
 $('#fwd').onclick  = e => { flash(e.currentTarget); stepProg(1); };
 
 /* ---------- transport ---------- */
-function setRunning(on) { S.running = on; $('#kRun').classList.toggle('lit', on); drawVFD(); }
-$('#kStop').onclick    = () => S.power && setRunning(false);
-$('#kRun').onclick     = () => S.power && setRunning(!S.running);
-$('#kAdv').onclick     = () => stepProg(1);
-$('#kRetract').onclick = () => { if (!S.power) return; S.retracted = !S.retracted; $('#core').classList.toggle('retracted', S.retracted); if (S.retracted) setRunning(false); drawVFD(); };
+/* RUN/HOLD plays/pauses the track, STOP pauses and rewinds to 0:00.
+   RETRACT / ADVANCE: tap = skip 10 s back / forward; hold = scan (cue) while held. */
+function setRunning(on) {
+  S.running = on; $('#kRun').classList.toggle('lit', on);
+  if (on && !STATIC) { audioGraph(); $('#motionNote').classList.remove('show'); snd.play().catch(() => { if (S.running) setRunning(false); }); }
+  else snd.pause();
+  drawVFD();
+}
+const seek = t => { const d = snd.duration || 0; snd.currentTime = d ? (t % d + d) % d : 0; S.t = snd.currentTime; drawVFD(); };
+$('#kStop').onclick = () => { if (!S.power) return; setRunning(false); seek(0); };
+$('#kRun').onclick  = () => S.power && setRunning(!S.running);
+addEventListener('keydown', e => { if (e.code === 'Space' && !e.repeat) { e.preventDefault(); S.power && setRunning(!S.running); } });
+let scan = { dir: 0, t0: 0, held: false, acc: 0 };
+[['#kRetract', -1], ['#kAdv', 1]].forEach(([sel, dir]) => {
+  const k = $(sel);
+  k.addEventListener('pointerdown', e => { if (!S.power) return; k.setPointerCapture(e.pointerId); scan = { dir, t0: performance.now(), held: false, acc: 0 }; });
+  const end = () => { if (scan.dir !== dir) return; if (!scan.held) seek(snd.currentTime + dir * AUDIO.skip); scan.dir = 0; };
+  k.addEventListener('pointerup', end); k.addEventListener('pointercancel', () => { scan.dir = 0; });
+});
+function scanStep(now, dt) {                    // called from the frame loop
+  if (!scan.dir) return;
+  if (!scan.held && now - scan.t0 > 300) scan.held = true;
+  if (!scan.held) return;
+  scan.acc += dt * AUDIO.scanRate;
+  if (scan.acc >= .5) { seek(snd.currentTime + scan.dir * scan.acc); scan.acc = 0; }   // seek in half-second hops, not every frame
+}
 $('#power').onclick = () => {
   S.power = !S.power; panel.classList.toggle('off', !S.power);
   ['#ledRec','#ledLink'].forEach(s => $(s).classList.toggle('on', S.power));
   if (!S.power) setRunning(false); else { boot(); setRunning(true); }
+  setVolume();
   drawVFD();
 };
 
@@ -457,11 +506,11 @@ $('#glowArcs').innerHTML = glowArc(18,168) + glowArc(196,330) + glowArc(344,354)
 /* ---------- meters ---------- */
 const mkBar = el => { for (let i = 0; i < 24; i++) el.insertAdjacentHTML('beforeend', `<i class="${i>=20?'hot':''}"></i>`); return [...el.children]; };
 const barL = mkBar($('#barL')), barR = mkBar($('#barR'));
-let lvL = 0, lvR = 0;
+let lvL = 0, lvR = 0;                           // linear peak, 0..1 (1 = full scale)
 const drawBar = (cells, lv, out) => {
-  const n = Math.round(lv * 24);
+  const n = Math.round(clamp(1 - 20*Math.log10(Math.max(lv, 1e-6)) / AUDIO.floorDb) * 24);   // floorDb..0 dBFS across 24 cells; the 4 red cells are the top 6 dB
   if (cells.n !== n) { const a = Math.min(n, cells.n ?? 0), b = Math.max(n, cells.n ?? 24); for (let i = a; i < b; i++) cells[i].classList.toggle('on', i < n); cells.n = n; }
-  const t = lv < .02 ? '-∞' : (20*Math.log10(lv)).toFixed(1); if (out.textContent !== t) out.textContent = t;
+  const t = lv < .001 ? '-∞' : (20*Math.log10(lv)).toFixed(1); if (out.textContent !== t) out.textContent = t;
 };
 
 /* ---------- VFD ---------- */
@@ -500,7 +549,8 @@ function frame(now) {
   }
 
   const live = S.power && S.running && !S.retracted;
-  const speed = live ? (40 + S.out * 420) : 0;            // deg/sec
+  scanStep(now, dt);
+  const speed = scan.held ? scan.dir * 900 : live ? (40 + S.out * 420) : 0;   // deg/sec; whips round while scanning
   rot += speed * dt; ringRot += (live ? 6 + S.out*14 : 0) * dt;
   if (speed) els.platter.style.transform = `rotate(${(rot % 360).toFixed(2)}deg)`;
   if (S.retracted !== lastRet) { lastRet = S.retracted; els.platter.style.transform = `rotate(${(rot % 360).toFixed(2)}deg)` + (S.retracted ? ' scale(.9)' : ''); }
@@ -521,15 +571,14 @@ function frame(now) {
   }
 
   meterClock += dt;
-  if (meterClock > .06) {
-    meterClock = 0;
-    const base = live ? .35 + S.out*.55 * (.6 + S.gain*.6) : 0;
-    const jitter = () => live ? (Math.random()*.25 - .1) : 0;
-    lvL += (clamp(base + jitter()) - lvL) * .5; lvR += (clamp(base*(.9 + S.trim*.2) + jitter()) - lvR) * .5;
+  if (meterClock > .04) {                                  // 25 Hz: peak meters, instant attack, 20 dB/s release
+    const fall = Math.pow(10, -AUDIO.releaseDb * meterClock / 20); meterClock = 0;
+    const pk = A.an.length && !snd.paused ? A.an.map(peakOf) : [0, 0];
+    lvL = Math.max(pk[0], lvL * fall); lvR = Math.max(pk[1], lvR * fall);
     drawBar(barL, lvL, $('#oL')); drawBar(barR, lvR, $('#oR'));
   }
 
-  if (live) { const before = Math.floor(S.t); S.t += dt; if (Math.floor(S.t) !== before) drawVFD(); }
+  if (Math.floor(snd.currentTime) !== Math.floor(S.t)) { S.t = snd.currentTime; drawVFD(); }   // VFD T+ = track position
   requestAnimationFrame(frame);
 }
 
@@ -634,12 +683,8 @@ function buildHolo() {
     lk += `<text x="${S2 - L - 14}" y="${S2 - 8}" fill="${CY}" font-size="11" font-family="Share Tech Mono,monospace" letter-spacing="2" text-anchor="end">LOCK · CM-07</text>`;
     addH(`<svg width="${S2}" height="${S2}">${lk}</svg>`, cx-h2, cy-h2, S2, S2, .7, '', 110);
   }
-  /* --- z 170 · NEAR FIELD: boresight on the core, viewing-angle readout, visor-edge arcs --- */
+  /* --- z 170 · NEAR FIELD: viewing-angle readout, visor-edge arcs --- */
   {
-    const B = 120, b = B / 2;
-    let bs = gs(`M${b-46} ${b} H${b-12} M${b+12} ${b} H${b+46} M${b} ${b-46} V${b-12} M${b} ${b+12} V${b+46}`, 1.6) + gs(circ(b, 30), 1, .7);
-    bs = `<g opacity=".7">${bs}</g>`;
-    addH(`<svg width="${B}" height="${B}">${bs}</svg>`, cx - b, cy - b, B, B, .95, 'nearfield', 170);
     const vr = addH(`<div class="hview"><b>VIEW · NEAR FIELD</b><span id="hView">AZ +0.0°  EL +0.0°</span><span id="hTrk">TRK —</span></div>`, 52, 778, 0, 0, 1, 'nearfield', 170);
     H.view = vr.querySelector('#hView'); H.trk = vr.querySelector('#hTrk');
     // visor-edge arcs at the four corners, with tick scales
@@ -855,7 +900,8 @@ addEventListener('pointermove', e => {
   tilt.tx = (e.clientY / innerHeight - .5) * 2 * TILT.mouse;
 });
 document.addEventListener('pointerleave', () => { if (tilt.src === 'mouse') tilt.tx = tilt.ty = 0; });
-setTimeout(() => { if (!head.on) note('CAMERA BUTTON (OR T) · HEAD-TRACKED HOLO', 4000); }, 2600);
+setTimeout(() => { if (!S.running) note('RUN / HOLD (OR SPACE) · PLAY AUDIO', 3200); }, 1800);
+setTimeout(() => { if (!head.on) note('CAMERA BUTTON (OR T) · HEAD-TRACKED HOLO', 4000); }, 5200);
 
 const _frame3 = frame;
 frame = now => {
@@ -877,6 +923,7 @@ const STATIC = /static/.test(location.search); if (STATIC) document.body.classLi
 addEventListener('resize', () => { if (H && H.scope) { sizeCanvases(); } });
 
 Object.keys(knobs).forEach(drawKnob);
+S.running = STATIC; $('#kRun').classList.toggle('lit', S.running);   // start in HOLD: browsers only allow sound after a tap
 boot(); drawVFD(); requestAnimationFrame(frame);
 </script>
 </body>
