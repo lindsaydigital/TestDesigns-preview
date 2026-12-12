@@ -184,8 +184,10 @@
   .holo-on .power.holobtn svg{stroke:var(--cyan);filter:drop-shadow(0 0 5px var(--cyan))}
   .holo{position:absolute;inset:0;pointer-events:none;z-index:5;opacity:0;transition:opacity .35s;will-change:opacity}
   .holo.on{opacity:1}
-  .holo .h{position:absolute;opacity:0;translate:0 0 var(--z,40px)}
-  .holo3d{position:absolute;inset:0;transform-style:preserve-3d;transform-origin:50% 50%;will-change:transform}
+  .holo .h{position:absolute;opacity:0}
+  /* parallax: each plane slides in X/Y by its height above the panel (--z) times the view offset (--px/--py, set on .holo3d). No rotation. */
+  .holo .h,.holo .sweep{translate:calc(var(--z,40px) * var(--px,0)) calc(var(--z,40px) * var(--py,0))}
+  .holo3d{position:absolute;inset:0}
   .tilt-on .power.tiltbtn svg{stroke:var(--cyan);filter:drop-shadow(0 0 5px var(--cyan))}
   .power.tiltbtn svg{stroke:#4a5268}
   #motionNote{position:fixed;top:14px;left:50%;transform:translateX(-50%);font:600 11px/1.4 var(--label);letter-spacing:.2em;color:var(--cyan);background:rgba(5,12,20,.85);border:1px solid rgba(95,225,255,.35);padding:8px 14px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:20}
@@ -557,7 +559,7 @@ function buildHolo() {
   const om = R(document.querySelectorAll('.main > .module')[1]), sm = R($('.seq')), coreR = R($('#core'));
 
   /* --- scan sweep + frame brackets --- */
-  holo.insertAdjacentHTML('beforeend', '<div class="sweep" style="translate:0 0 20px"></div>');
+  holo.insertAdjacentHTML('beforeend', '<div class="sweep" style="--z:20px"></div>');
   let fr = ''; const B = 34, W = 1440, Ht = 860, i = 6;
   [[i,i,1,1],[W-i,i,-1,1],[i,Ht-i,1,-1],[W-i,Ht-i,-1,-1]].forEach(([x,y,sx,sy]) => fr += gs(`M${x} ${y+sy*B} L${x} ${y} L${x+sx*B} ${y}`, 1.5));
   addH(`<svg width="1440" height="860">${fr}</svg>`, 0, 0, 1440, 860, 0, '', 20);
@@ -720,8 +722,9 @@ frame = now => {
    Camera off: the mouse stands in for your head. */
 const TILT = {
   degPerEye: 7,     // viewing angle per eye-spacing of head travel (~63 mm at ~50 cm)
+  depth: 2,         // parallax strength: multiplies every plane's height (1 = planes 20–70px above the panel)
   gain: .8,         // 1 = physically matched; lower is calmer
-  max: 10,          // degrees of hologram tilt, either axis
+  max: 10,          // max viewing angle in degrees, either axis
   mouse: 9,         // degrees at the window edge for the mouse fallback
   smooth: .35,      // low-pass on raw detections (0–1, higher = snappier, more jitter)
   k: 70, c: 11,     // spring stiffness / damping: slightly under-damped, settles with a small mechanical overshoot
@@ -793,7 +796,7 @@ function trackHead(now) {
   if (!head.base) { if (head.run < 10) return; head.base = { ...head.f }; }   // straight-on = first ~1/3 s of steady detections, so one false hit can't set it
   // head travel in eye-spacings; the camera isn't mirrored, so moving to your right moves you left in the image
   const right = (head.base.x - head.f.x) / head.f.g, down = (head.f.y - head.base.y) / head.f.g;
-  // viewer moves right -> near planes slide left (rotateY < 0); viewer moves down -> near planes slide up (rotateX > 0)
+  // viewer moves right -> near planes slide left; viewer moves down -> near planes slide up
   tilt.ty = clampD(-right * TILT.degPerEye * TILT.gain) * TILT.flipX;
   tilt.tx = clampD(down * TILT.degPerEye * TILT.gain) * TILT.flipY;
   // reticle on the mirrored preview
@@ -822,8 +825,10 @@ frame = now => {
   if (holoOn && !STATIC) {
     tilt.vx += ((tilt.tx - tilt.x) * TILT.k - tilt.vx * TILT.c) * dt; tilt.x += tilt.vx * dt;
     tilt.vy += ((tilt.ty - tilt.y) * TILT.k - tilt.vy * TILT.c) * dt; tilt.y += tilt.vy * dt;
-    const t = `perspective(1800px) rotateX(${tilt.x.toFixed(2)}deg) rotateY(${tilt.y.toFixed(2)}deg)`;
-    if (t !== tilt.last) { holo.style.transform = t; tilt.last = t; }
+    // view angle -> per-plane offset: a plane z above the panel shifts z·tan(angle); same sign convention as before
+    const px = (Math.tan(tilt.y * Math.PI / 180) * TILT.depth).toFixed(4), py = (-Math.tan(tilt.x * Math.PI / 180) * TILT.depth).toFixed(4);
+    const t = px + ',' + py;
+    if (t !== tilt.last) { holo.style.setProperty('--px', px); holo.style.setProperty('--py', py); tilt.last = t; }
   }
   _frame3(now);
 };
